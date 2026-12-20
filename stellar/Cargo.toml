@@ -1,0 +1,11 @@
+# IMPORTANT: commit stellar/Cargo.lock. soroban-env-host declares
+# ed25519-dalek ">=2.0.0", which drifts to 3.x and breaks the test build
+# (rand_core mismatch). The lock pins 2.2.0. If you must regenerate:
+#   cargo update -p ed25519-dalek --precise 2.2.0
+[workspace]
+resolver = "2"
+members = ["contracts/receipt-log", "contracts/revenue-splitter"]
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
