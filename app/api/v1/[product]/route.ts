@@ -23,7 +23,7 @@ import {
   validateParams,
   PRODUCTS,
 } from "@/lib/catalog";
-import { resolveProduct } from "@/lib/data/providers";
+import { MissingParam, resolveProduct } from "@/lib/data/providers";
 import { getResourceServer } from "@/lib/x402/server";
 import {
   NETWORK,
@@ -142,6 +142,12 @@ const handler = async (request: NextRequest): Promise<NextResponse> => {
       network: NETWORK,
     });
   } catch (err) {
+    if (err instanceof MissingParam) {
+      return NextResponse.json(
+        { error: "invalid_request", message: err.message },
+        { status: 400 },
+      );
+    }
     return NextResponse.json(
       {
         error: "upstream_failure",
@@ -187,6 +193,21 @@ async function regenerate(request: NextRequest): Promise<string | null> {
 }
 
 export const GET = async (request: NextRequest): Promise<NextResponse> => {
+  const url = new URL(request.url);
+  const product = findProduct(productIdFromPath(url.pathname));
+  const hasPaymentHeader = Boolean(
+    request.headers.get("payment-signature") || request.headers.get("x-payment"),
+  );
+  if (product && (hasPaymentHeader || url.searchParams.size > 0)) {
+    const paramError = validateParams(product, url.searchParams);
+    if (paramError) {
+      return NextResponse.json(
+        { error: "invalid_request", message: paramError },
+        { status: 400 },
+      );
+    }
+  }
+
   try {
     const paid = await getPaidHandler();
     const response = await paid(request);
