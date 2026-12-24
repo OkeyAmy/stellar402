@@ -12,6 +12,8 @@
  * decimals on Stellar — XLM stroops and USDC base units are both 1e7).
  */
 
+import { StrKey } from "@stellar/stellar-sdk";
+
 export type ParamSpec = {
   name: string;
   required: boolean;
@@ -99,6 +101,37 @@ export const PRODUCTS: Product[] = [
     ],
     returns: "account, thresholdXlm, whales[] { hash, from, to, amountXlm, at }",
   },
+  {
+    id: "orderbook-depth",
+    title: "Orderbook depth",
+    description:
+      "Live Stellar DEX orderbook liquidity for any asset pair: top bid and ask levels, best prices, mid-price and spread in basis points, anchored to the latest Horizon ledger.",
+    priceXlmBaseUnits: 16_000, // 0.0016 XLM
+    priceUsdcBaseUnits: 40_000, // $0.004
+    endpoint: "/api/v1/orderbook-depth?selling=native&buying=CODE:ISSUER",
+    params: [
+      {
+        name: "selling",
+        required: true,
+        description: "Asset offered for sale, as native or CODE:ISSUER",
+        example: "native",
+      },
+      {
+        name: "buying",
+        required: true,
+        description: "Asset sought to buy, as native or CODE:ISSUER",
+        example: "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      },
+      {
+        name: "limit",
+        required: false,
+        description: "Top bid/ask levels per side (1-200, default 20)",
+        example: "20",
+      },
+    ],
+    returns:
+      "selling, buying, limit, bids[] { price, amount, priceR }, asks[] { price, amount, priceR }, bestBid, bestAsk, midPrice, spread, spreadBps",
+  },
 ];
 
 export function findProduct(id: string): Product | undefined {
@@ -126,11 +159,74 @@ export function usdcPrice(p: Product): string {
   return `$${value}`;
 }
 
+export type StellarAssetSpec =
+  | { type: "native" }
+  | {
+      type: "credit_alphanum4" | "credit_alphanum12";
+      code: string;
+      issuer: string;
+    };
+
+const ASSET_CODE_RE = /^[A-Za-z0-9]{1,12}$/;
+export const DEFAULT_ORDERBOOK_LIMIT = 20;
+export const MAX_ORDERBOOK_LIMIT = 200;
+
+/** Parses `native` or `CODE:ISSUER` into a validated Stellar asset descriptor. */
+export function parseAssetSpec(raw: string | null | undefined): StellarAssetSpec | null {
+  if (!raw || raw.trim() !== raw) return null;
+  if (raw === "native") return { type: "native" };
+  const parts = raw.split(":");
+  if (parts.length !== 2) return null;
+  const [code, issuer] = parts;
+  if (!ASSET_CODE_RE.test(code) || !StrKey.isValidEd25519PublicKey(issuer)) {
+    return null;
+  }
+  return {
+    type: code.length <= 4 ? "credit_alphanum4" : "credit_alphanum12",
+    code,
+    issuer,
+  };
+}
+
+export function formatAssetSpec(spec: StellarAssetSpec): string {
+  return spec.type === "native" ? "native" : `${spec.code}:${spec.issuer}`;
+}
+
+export function parseOrderbookLimit(raw: string | null | undefined): number | null {
+  if (raw === null || raw === undefined || raw === "") return DEFAULT_ORDERBOOK_LIMIT;
+  if (!/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_ORDERBOOK_LIMIT) return null;
+  return n;
+}
+
 /** Validates query params against the product spec. Returns an error message or null. */
 export function validateParams(product: Product, params: URLSearchParams): string | null {
   for (const spec of product.params) {
     if (spec.required && !params.get(spec.name)) {
       return `Missing required parameter: ${spec.name}`;
+    }
+  }
+  if (product.id === "asset-snapshot") {
+    const asset = parseAssetSpec(params.get("asset"));
+    if (!asset || asset.type === "native") {
+      return "Invalid parameter asset: expected issued asset as CODE:ISSUER with a valid Stellar G-address";
+    }
+  }
+  if (product.id === "orderbook-depth") {
+    const selling = parseAssetSpec(params.get("selling"));
+    if (!selling) {
+      return "Invalid parameter selling: expected native or CODE:ISSUER with a valid Stellar G-address";
+    }
+    const buying = parseAssetSpec(params.get("buying"));
+    if (!buying) {
+      return "Invalid parameter buying: expected native or CODE:ISSUER with a valid Stellar G-address";
+    }
+    if (formatAssetSpec(selling) === formatAssetSpec(buying)) {
+      return "Invalid orderbook pair: selling and buying must refer to different assets";
+    }
+    if (parseOrderbookLimit(params.get("limit")) === null) {
+      return `Invalid parameter limit: expected an integer between 1 and ${MAX_ORDERBOOK_LIMIT}`;
     }
   }
   return null;

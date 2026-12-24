@@ -6,9 +6,24 @@
  * exactly which Horizon state paid for their call.
  */
 
+import {
+  formatAssetSpec,
+  MAX_ORDERBOOK_LIMIT,
+  parseAssetSpec,
+  parseOrderbookLimit,
+} from "../catalog";
 import { NETWORK } from "../config";
 import { horizonUrl, rpcUrl } from "../stellar/config";
-import { assetDetails, recentLedgers, recentPayments, type PaymentRecord } from "./horizon";
+import {
+  assetDetails,
+  orderBook,
+  recentLedgers,
+  recentPayments,
+  type OrderBookLevelRecord,
+  type OrderBookPriceR,
+  type OrderBookRecord,
+  type PaymentRecord,
+} from "./horizon";
 import { stellarMarket } from "./coingecko";
 
 export type ProductResult = {
@@ -145,6 +160,38 @@ export async function resolveProduct(
       };
     }
 
+    case "orderbook-depth": {
+      const selling = parseAssetSpec(params.get("selling"));
+      if (!selling) {
+        throw new MissingParam("selling", "expected native or CODE:ISSUER");
+      }
+      const buying = parseAssetSpec(params.get("buying"));
+      if (!buying) {
+        throw new MissingParam("buying", "expected native or CODE:ISSUER");
+      }
+      if (formatAssetSpec(selling) === formatAssetSpec(buying)) {
+        throw new MissingParam("buying", "selling and buying must be distinct assets");
+      }
+      const limit = parseOrderbookLimit(params.get("limit"));
+      if (limit === null) {
+        throw new MissingParam("limit", `expected integer 1..${MAX_ORDERBOOK_LIMIT}`);
+      }
+      const [book, ledgers] = await Promise.all([
+        orderBook(selling, buying, limit),
+        recentLedgers(1),
+      ]);
+      const depth = computeOrderbookDepth(book, limit);
+      return {
+        data: {
+          selling: formatAssetSpec(selling),
+          buying: formatAssetSpec(buying),
+          limit,
+          ...depth,
+        },
+        meta: meta(anchorOf(ledgers[0])),
+      };
+    }
+
     default:
       throw new UnknownProduct(product);
   }
@@ -152,6 +199,68 @@ export async function resolveProduct(
 
 function whaleRow(p: PaymentRecord) {
   return { hash: p.id, from: p.from, to: p.to, amountXlm: Number(p.amount), at: p.created_at };
+}
+
+export type OrderbookLevel = {
+  price: number;
+  amount: number;
+  priceR: OrderBookPriceR;
+};
+
+export type OrderbookDepthMetrics = {
+  bids: OrderbookLevel[];
+  asks: OrderbookLevel[];
+  bestBid: number | null;
+  bestAsk: number | null;
+  midPrice: number | null;
+  spread: number | null;
+  spreadBps: number | null;
+};
+
+function mapLevel(level: OrderBookLevelRecord): OrderbookLevel {
+  const rational = level.price_r.d !== 0 ? level.price_r.n / level.price_r.d : Number(level.price);
+  const parsedPrice = Number(level.price);
+  return {
+    price: Number.isFinite(parsedPrice) ? parsedPrice : rational,
+    amount: Number(level.amount),
+    priceR: { n: level.price_r.n, d: level.price_r.d },
+  };
+}
+
+export function computeOrderbookDepth(
+  book: Pick<OrderBookRecord, "bids" | "asks">,
+  limit: number,
+): OrderbookDepthMetrics {
+  const bids = book.bids.slice(0, limit).map(mapLevel);
+  const asks = book.asks.slice(0, limit).map(mapLevel);
+  const bestBid = bids.length > 0 ? bids[0].price : null;
+  const bestAsk = asks.length > 0 ? asks[0].price : null;
+
+  if (bestBid === null || bestAsk === null || bestBid <= 0 || bestAsk <= 0) {
+    return {
+      bids,
+      asks,
+      bestBid,
+      bestAsk,
+      midPrice: null,
+      spread: null,
+      spreadBps: null,
+    };
+  }
+
+  const midRaw = (bestBid + bestAsk) / 2;
+  const spreadRaw = bestAsk - bestBid;
+  const spreadBpsRaw = midRaw > 0 ? (spreadRaw / midRaw) * 10_000 : null;
+
+  return {
+    bids,
+    asks,
+    bestBid,
+    bestAsk,
+    midPrice: Number(midRaw.toFixed(7)),
+    spread: Number(spreadRaw.toFixed(7)),
+    spreadBps: spreadBpsRaw !== null ? Number(spreadBpsRaw.toFixed(2)) : null,
+  };
 }
 
 function median(nums: number[]): number {

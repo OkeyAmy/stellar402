@@ -3,6 +3,7 @@
  * no SDK needed for reads.
  */
 
+import type { StellarAssetSpec } from "../catalog";
 import { horizonUrl } from "../stellar/config";
 
 async function get<T>(path: string): Promise<T> {
@@ -67,4 +68,60 @@ export async function assetDetails(code: string, issuer: string): Promise<AssetR
   const record = page._embedded.records[0];
   if (!record) throw new Error(`asset ${code}:${issuer} not found`);
   return record;
+}
+
+export type OrderBookPriceR = {
+  n: number;
+  d: number;
+};
+
+export type OrderBookLevelRecord = {
+  price_r: OrderBookPriceR;
+  price: string;
+  amount: string;
+};
+
+export type OrderBookAssetDescriptor = {
+  asset_type: string;
+  asset_code?: string;
+  asset_issuer?: string;
+};
+
+export type OrderBookRecord = {
+  bids: OrderBookLevelRecord[];
+  asks: OrderBookLevelRecord[];
+  base: OrderBookAssetDescriptor;
+  counter: OrderBookAssetDescriptor;
+};
+
+function appendOrderBookAsset(
+  qs: URLSearchParams,
+  prefix: "selling" | "buying",
+  spec: StellarAssetSpec,
+): void {
+  qs.set(`${prefix}_asset_type`, spec.type);
+  if (spec.type !== "native") {
+    qs.set(`${prefix}_asset_code`, spec.code);
+    qs.set(`${prefix}_asset_issuer`, spec.issuer);
+  }
+}
+
+export function buildOrderBookPath(
+  selling: StellarAssetSpec,
+  buying: StellarAssetSpec,
+  limit = 20,
+): string {
+  const qs = new URLSearchParams();
+  appendOrderBookAsset(qs, "selling", selling);
+  appendOrderBookAsset(qs, "buying", buying);
+  qs.set("limit", String(limit));
+  return `/order_book?${qs.toString()}`;
+}
+
+export async function orderBook(
+  selling: StellarAssetSpec,
+  buying: StellarAssetSpec,
+  limit = 20,
+): Promise<OrderBookRecord> {
+  return get<OrderBookRecord>(buildOrderBookPath(selling, buying, limit));
 }

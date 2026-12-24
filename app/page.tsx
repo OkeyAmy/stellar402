@@ -77,10 +77,10 @@ export default async function Home() {
           </h1>
 
           <p className="rise rise-3 mt-5 max-w-2xl text-sm leading-relaxed text-muted">
-            Four live data endpoints — spot price, network throughput, asset supply, whale
-            movements — sold over HTTP 402. Fractions of a cent per call, settled in XLM or {usd},
-            no subscription. Every payment appends to a gapless receipt log you can audit right
-            now.
+            Five live data endpoints — spot price, network throughput, asset supply, SDEX orderbook
+            depth, whale movements — sold over HTTP 402. Fractions of a cent per call, settled in
+            XLM or {usd}, no subscription. Every payment appends to a gapless receipt log you can
+            audit right now.
           </p>
 
           <div className="rise rise-4 mt-8 flex flex-wrap items-stretch gap-3">
@@ -108,7 +108,7 @@ export default async function Home() {
         </section>
 
         {/* ── catalog ──────────────────────────────────────────── */}
-        <Section label="catalog" title="four endpoints, two assets, one 402">
+        <Section label="catalog" title={`${PRODUCTS.length} endpoints, two assets, one 402`}>
           <div className="grid gap-4 sm:grid-cols-2">
             {PRODUCTS.map((product) => (
               <Panel key={product.id} className="flex flex-col gap-3">

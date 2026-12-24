@@ -40,6 +40,7 @@ Stellar closes this receipt gap natively:
 | `/api/v1/xlm-spot` | `$0.001` | `0.0004 XLM` | XLM/USD spot, 24h change, volume, market cap |
 | `/api/v1/network-pulse` | `$0.002` | `0.0008 XLM` | Observed ledger throughput, close times, success rate, fee pool over 20 ledgers |
 | `/api/v1/asset-snapshot?asset=CODE:ISSUER` | `$0.003` | `0.0012 XLM` | Asset circulating supply, holder count, auth flags, home domain |
+| `/api/v1/orderbook-depth?selling=native&buying=CODE:ISSUER` | `$0.004` | `0.0016 XLM` | Top-N SDEX bids/asks, best bid/ask, mid-price, and spread in basis points |
 | `/api/v1/whale-watch?account=G…&min=100` | `$0.005` | `0.002 XLM` | Large native payments touching an account, ranked by size |
 
 ---

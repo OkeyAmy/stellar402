@@ -18,7 +18,9 @@ console.log(data.xlm.usd, receipt?.transactionId);
 
 // ── or: a fetch that pays transparently on 402 ─────────────────────────
 const paidFetch = createPayingFetch({ privateKey: "S…", prefer: "usdc" });
-const res = await paidFetch("http://localhost:3000/api/v1/network-pulse");
+const res = await paidFetch(
+  "http://localhost:3000/api/v1/orderbook-depth?selling=native&buying=USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+);
 console.log(await res.json());`;
 
 function curl402(): string {
@@ -133,8 +135,10 @@ export default function DocsPage() {
             </table>
           </div>
           <p className="mt-3 text-xs text-muted-soft">
-            * required param. Full param descriptions are in each product&apos;s 402 body — an
-            unpaid <code className="text-muted">curl</code> is self-documenting.
+            * required param. Asset specs accept <code className="text-muted">native</code> or{" "}
+            <code className="text-muted">CODE:ISSUER</code> (validated before x402 settlement).
+            Full param descriptions are in each product&apos;s 402 body — an unpaid{" "}
+            <code className="text-muted">curl</code> is self-documenting.
           </p>
         </Section>
 
