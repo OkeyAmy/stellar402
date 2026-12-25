@@ -7,7 +7,7 @@
  * never reordered out of order), newest first.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { fetchReceipts } from "@/app/receipts/actions";
 import type { ReceiptDto } from "@/lib/receipt-dto";
 import { explorerAccount, explorerTx, shortHash } from "@/lib/explorer";
@@ -27,15 +27,12 @@ export default function ReceiptsBoard({
   initialCount: number;
 }) {
   const [rows, setRows] = useState<ReceiptDto[]>(initialRows);
-  const [count, setCount] = useState<number>(initialCount);
   const [status, setStatus] = useState<Status>("live");
   const [error, setError] = useState<string | null>(null);
-  const countRef = useRef<number>(initialCount);
+  void initialCount;
 
   const refresh = useCallback(async () => {
-    // Anchor to the newest window: from = last known count - (SHOW - 1).
-    const from = Math.max(1, countRef.current - (SHOW - 1));
-    const res = await fetchReceipts(from, SHOW);
+    const res = await fetchReceipts(SHOW);
     if (!res.ok) {
       setStatus("error");
       setError(res.error);
@@ -43,18 +40,12 @@ export default function ReceiptsBoard({
     }
     setStatus("live");
     setError(null);
-    setCount(res.count);
-    countRef.current = res.count;
     setRows((prev) => {
       const bySeq = new Map<number, ReceiptDto>();
-      for (const r of [...prev, ...res.rows]) bySeq.set(r.seq, r);
+      for (const r of [...res.rows, ...prev]) bySeq.set(r.seq, r);
       return [...bySeq.values()].sort((a, b) => b.seq - a.seq).slice(0, SHOW);
     });
   }, []);
-
-  useEffect(() => {
-    countRef.current = count; // seed anchor from the server-rendered count
-  }, [count]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null;

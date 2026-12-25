@@ -5,6 +5,7 @@ use soroban_sdk::{
 };
 
 pub const RECEIPT_VERSION: u32 = 1;
+pub const MAX_BATCH: u32 = 20;
 const MAX_PAGE: u32 = 50;
 
 #[contracterror]
@@ -14,6 +15,8 @@ pub enum Error {
     AlreadyInitialized = 1,
     NotInitialized = 2,
     NotAdmin = 3,
+    EmptyBatch = 4,
+    BatchTooLarge = 5,
 }
 
 #[contract]
@@ -31,6 +34,17 @@ pub struct Receipt {
     pub pay_to: String,
     pub tx_hash: String,
     pub timestamp: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[contracttype]
+pub struct ReceiptInput {
+    pub product: String,
+    pub asset: String,
+    pub amount: i128,
+    pub payer: String,
+    pub pay_to: String,
+    pub tx_hash: String,
 }
 
 #[contracttype]
@@ -118,6 +132,53 @@ impl ReceiptLog {
         seq
     }
 
+    /// Appends a bounded batch of receipts (1..=MAX_BATCH), preserving gapless
+    /// sequence numbers and emitting `ReceiptAppended` per item.
+    pub fn append_many(env: Env, items: Vec<ReceiptInput>) -> Vec<u64> {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+        admin.require_auth();
+        if items.is_empty() {
+            panic_with_error!(&env, Error::EmptyBatch);
+        }
+        if items.len() > MAX_BATCH {
+            panic_with_error!(&env, Error::BatchTooLarge);
+        }
+        let timestamp = env.ledger().timestamp();
+        let mut seq: u64 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
+        let mut seqs = Vec::new(&env);
+        for item in items.iter() {
+            seq += 1;
+            let receipt = Receipt {
+                seq,
+                version: RECEIPT_VERSION,
+                product: item.product.clone(),
+                asset: item.asset.clone(),
+                amount: item.amount,
+                payer: item.payer.clone(),
+                pay_to: item.pay_to,
+                tx_hash: item.tx_hash.clone(),
+                timestamp,
+            };
+            env.storage().persistent().set(&DataKey::Entry(seq), &receipt);
+            ReceiptAppended {
+                seq,
+                product: item.product,
+                amount: item.amount,
+                asset: item.asset,
+                payer: item.payer,
+                tx_hash: item.tx_hash,
+            }
+            .publish(&env);
+            seqs.push_back(seq);
+        }
+        env.storage().instance().set(&DataKey::Count, &seq);
+        seqs
+    }
+
     pub fn count(env: Env) -> u64 {
         env.storage().instance().get(&DataKey::Count).unwrap_or(0)
     }
@@ -137,6 +198,20 @@ impl ReceiptLog {
                 out.push_back(r);
             }
             seq += 1;
+        }
+        out
+    }
+
+    /// Newest receipts in descending `seq` order, at most `limit` (clamped to 1..=50).
+    pub fn page_latest(env: Env, limit: u32) -> Vec<Receipt> {
+        let limit = limit.clamp(1, MAX_PAGE);
+        let mut seq = Self::count(env.clone());
+        let mut out = Vec::new(&env);
+        while seq >= 1 && out.len() < limit {
+            if let Some(r) = Self::get(env.clone(), seq) {
+                out.push_back(r);
+            }
+            seq -= 1;
         }
         out
     }
@@ -305,5 +380,91 @@ mod test {
                 ),
             ]
         );
+    }
+
+    fn sample_input(env: &Env, product: &str, amount: i128, tx: &str) -> ReceiptInput {
+        ReceiptInput {
+            product: String::from_str(env, product),
+            asset: String::from_str(env, "XLM"),
+            amount,
+            payer: String::from_str(env, "GDNTESTBUYER"),
+            pay_to: String::from_str(env, "GDNTESTSELLER"),
+            tx_hash: String::from_str(env, tx),
+        }
+    }
+
+    #[test]
+    fn append_many_preserves_gapless_seq_and_emits_events() {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().with_mut(|l| l.timestamp = 1_700_000_500);
+        let admin = Address::generate(&env);
+        let contract_id = env.register(ReceiptLog, ());
+        let client = ReceiptLogClient::new(&env, &contract_id);
+        client.initialize(&admin);
+
+        let (p0, a0, py0, t0) = sample(&env, "xlm-spot");
+        assert_eq!(client.append(&p0, &a0, &4_000, &py0, &py0, &t0), 1);
+
+        let batch = vec![
+            &env,
+            sample_input(&env, "whale-watch", 20_000, "tx-2"),
+            sample_input(&env, "network-pulse", 8_000, "tx-3"),
+        ];
+        let seqs = client.append_many(&batch);
+        assert_eq!(env.events().all().len(), 2);
+        assert_eq!(seqs, vec![&env, 2u64, 3u64]);
+        assert_eq!(client.count(), 3);
+        assert_eq!(client.get(&2).unwrap().tx_hash, String::from_str(&env, "tx-2"));
+        assert_eq!(client.get(&3).unwrap().tx_hash, String::from_str(&env, "tx-3"));
+    }
+
+    #[test]
+    fn append_many_enforces_auth_and_batch_bounds() {
+        let env = Env::default();
+        let (client, _) = setup(&env);
+        let one = vec![&env, sample_input(&env, "xlm-spot", 4_000, "tx-1")];
+        assert!(client.try_append_many(&one).is_err());
+
+        env.mock_all_auths();
+        let empty: Vec<ReceiptInput> = Vec::new(&env);
+        assert!(client.try_append_many(&empty).is_err());
+
+        let mut oversized: Vec<ReceiptInput> = Vec::new(&env);
+        for _ in 0..=MAX_BATCH {
+            oversized.push_back(sample_input(&env, "xlm-spot", 4_000, "tx-over"));
+        }
+        assert!(client.try_append_many(&oversized).is_err());
+
+        let mut max_ok: Vec<ReceiptInput> = Vec::new(&env);
+        for _ in 0..MAX_BATCH {
+            max_ok.push_back(sample_input(&env, "xlm-spot", 4_000, "tx-ok"));
+        }
+        assert_eq!(client.append_many(&max_ok).len(), MAX_BATCH);
+        assert_eq!(client.count(), u64::from(MAX_BATCH));
+    }
+
+    #[test]
+    fn page_latest_returns_descending_and_clamps_limit() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (client, _) = setup(&env);
+        assert_eq!(client.page_latest(&10).len(), 0);
+
+        let batch = vec![
+            &env,
+            sample_input(&env, "p1", 1_000, "tx-1"),
+            sample_input(&env, "p2", 2_000, "tx-2"),
+            sample_input(&env, "p3", 3_000, "tx-3"),
+            sample_input(&env, "p4", 4_000, "tx-4"),
+        ];
+        client.append_many(&batch);
+
+        let top2 = client.page_latest(&2);
+        assert_eq!(top2.len(), 2);
+        assert_eq!(top2.get(0).unwrap().seq, 4);
+        assert_eq!(top2.get(1).unwrap().seq, 3);
+        assert_eq!(client.page_latest(&0).get(0).unwrap().seq, 4);
+        assert_eq!(client.page_latest(&5_000).len(), 4);
     }
 }
