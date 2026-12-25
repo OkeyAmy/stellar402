@@ -53,6 +53,23 @@ const i128 = (n: bigint): xdr.ScVal => nativeToScVal(n, { type: "i128" });
 const u64 = (n: number): xdr.ScVal => nativeToScVal(n, { type: "u64" });
 const u32 = (n: number): xdr.ScVal => nativeToScVal(n, { type: "u32" });
 
+export const MAX_RECEIPT_BATCH = 20;
+
+function toReceiptInputScVal(input: AppendInput): xdr.ScVal {
+  const fields: Array<[string, xdr.ScVal]> = [
+    ["amount", i128(input.amount)],
+    ["asset", str(input.asset)],
+    ["pay_to", str(input.payTo)],
+    ["payer", str(input.payer)],
+    ["product", str(input.product)],
+    ["tx_hash", str(input.txHash)],
+  ];
+  fields.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return xdr.ScVal.scvMap(
+    fields.map(([k, val]) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(k), val })),
+  );
+}
+
 export type AppendInput = {
   product: string;
   asset: string;
@@ -96,4 +113,28 @@ export async function receiptPage(from: number, limit: number): Promise<ReceiptR
     u32(Math.min(50, Math.max(1, Math.floor(limit)))),
   ]);
   return raw.map(toRow);
+}
+
+/** Newest receipts in descending `seq` order, at most `limit` (contract clamps to 50). */
+export async function receiptPageLatest(limit: number): Promise<ReceiptRow[]> {
+  const raw = await readContract<RawReceipt[]>(receiptLogAddress(), "page_latest", [
+    u32(Math.min(50, Math.max(1, Math.floor(limit)))),
+  ]);
+  return raw.map(toRow);
+}
+
+/** Appends a batch of 1..=MAX_RECEIPT_BATCH receipts in a single transaction. */
+export async function appendReceiptsBatch(
+  inputs: AppendInput[],
+): Promise<{ seqs: number[]; txHash: string }> {
+  if (inputs.length === 0) throw new Error("appendReceiptsBatch requires at least 1 receipt");
+  if (inputs.length > MAX_RECEIPT_BATCH) {
+    throw new Error(`appendReceiptsBatch exceeds max batch size (${MAX_RECEIPT_BATCH})`);
+  }
+  const vecVal = xdr.ScVal.scvVec(inputs.map(toReceiptInputScVal));
+  const txHash = await invokeContract(receiptLogAddress(), "append_many", [vecVal]);
+  const endSeq = await receiptCount();
+  const startSeq = Math.max(1, endSeq - inputs.length + 1);
+  const seqs = inputs.map((_, idx) => startSeq + idx);
+  return { seqs, txHash };
 }

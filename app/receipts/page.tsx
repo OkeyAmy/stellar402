@@ -2,7 +2,12 @@ import Nav from "@/components/nav";
 import Footer from "@/components/footer";
 import ReceiptsBoard from "@/components/receipts-board";
 import { Metric, Panel, Pip, Section } from "@/components/ui";
-import { receiptCount, receiptPage, type ReceiptRow } from "@/lib/stellar/receipt-client";
+import {
+  receiptCount,
+  receiptPage,
+  receiptPageLatest,
+  type ReceiptRow,
+} from "@/lib/stellar/receipt-client";
 import { toReceiptDto, summarize } from "@/lib/receipt-dto";
 import { fmtBase } from "@/lib/format";
 import { explorerContract } from "@/lib/explorer";
@@ -32,17 +37,18 @@ async function loadWindow(count: number): Promise<ReceiptRow[]> {
 export default async function ReceiptsPage() {
   let count = 0;
   let rows: ReceiptRow[] = [];
+  let latestRows: ReceiptRow[] = [];
   let failure: string | null = null;
 
   try {
-    count = await receiptCount();
-    rows = await loadWindow(count);
+    [count, latestRows] = await Promise.all([receiptCount(), receiptPageLatest(PAGE)]);
+    rows = count <= PAGE ? [...latestRows].reverse() : await loadWindow(count);
   } catch (e) {
     failure = e instanceof Error ? e.message : String(e);
   }
 
   const summary = summarize(rows);
-  const newest = rows.slice(-PAGE).reverse().map(toReceiptDto);
+  const newest = latestRows.map(toReceiptDto);
   const contractId = process.env.RECEIPT_LOG_CONTRACT_ID;
   const maxProduct = Math.max(1, ...summary.byProduct.map(([, n]) => n));
 
